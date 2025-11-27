@@ -16,6 +16,16 @@
     let gameOver = false;
     let paused = false;
 
+    // Level system
+    let currentLevel = 1;
+    let zombiesKilled = 0;
+    let levelComplete = false;
+    const LEVEL_REQUIREMENTS = {
+        1: { kills: 30, spawnInterval: 1200, zombieSpeed: 1.8 },
+        2: { kills: 60, spawnInterval: 700, zombieSpeed: 2.8 },
+        3: { kills: 100, spawnInterval: 450, zombieSpeed: 3.5 }
+    };
+
     // Load player image
     const playerImg = new Image();
     playerImg.src = 'player.png';
@@ -24,19 +34,92 @@
     const zombieFaceImg = new Image();
     zombieFaceImg.src = 'zombie.png';
 
+    // Audio setup
+    const AudioContext = window.AudioContext || window.webkitAudioContext;
+    const audioCtx = new AudioContext();
+
+    function playShootSound() {
+        const oscillator = audioCtx.createOscillator();
+        const gainNode = audioCtx.createGain();
+        oscillator.connect(gainNode);
+        gainNode.connect(audioCtx.destination);
+        oscillator.frequency.value = 400;
+        oscillator.type = 'square';
+        gainNode.gain.setValueAtTime(0.1, audioCtx.currentTime);
+        gainNode.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.1);
+        oscillator.start(audioCtx.currentTime);
+        oscillator.stop(audioCtx.currentTime + 0.1);
+    }
+
+    function playHitSound() {
+        const oscillator = audioCtx.createOscillator();
+        const gainNode = audioCtx.createGain();
+        oscillator.connect(gainNode);
+        gainNode.connect(audioCtx.destination);
+        oscillator.frequency.value = 150;
+        oscillator.type = 'sawtooth';
+        gainNode.gain.setValueAtTime(0.2, audioCtx.currentTime);
+        gainNode.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.2);
+        oscillator.start(audioCtx.currentTime);
+        oscillator.stop(audioCtx.currentTime + 0.2);
+    }
+
+    function playGameOverSound() {
+        const oscillator = audioCtx.createOscillator();
+        const gainNode = audioCtx.createGain();
+        oscillator.connect(gainNode);
+        gainNode.connect(audioCtx.destination);
+        oscillator.frequency.setValueAtTime(300, audioCtx.currentTime);
+        oscillator.frequency.exponentialRampToValueAtTime(100, audioCtx.currentTime + 0.5);
+        oscillator.type = 'sine';
+        gainNode.gain.setValueAtTime(0.3, audioCtx.currentTime);
+        gainNode.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.5);
+        oscillator.start(audioCtx.currentTime);
+        oscillator.stop(audioCtx.currentTime + 0.5);
+    }
+
     // Input
     const mouse = { x: player.x, y: player.y, down: false };
+    const keys = { w: false, a: false, s: false, d: false, ArrowUp: false, ArrowLeft: false, ArrowDown: false, ArrowRight: false };
+    const PLAYER_SPEED = 4;
+
     canvas.addEventListener('mousemove', e => { mouse.x = e.clientX; mouse.y = e.clientY; });
     canvas.addEventListener('mousedown', e => {
         if (gameOver) {
-            // restart game
+            // restart game from level 1
             gameOver = false;
+            currentLevel = 1;
+            zombiesKilled = 0;
+            levelComplete = false;
             bullets.length = 0;
             zombies.length = 0;
-            spawnIntervalMs = 1200;
+            spawnIntervalMs = LEVEL_REQUIREMENTS[currentLevel].spawnInterval;
             clearInterval(spawnTimer);
             spawnTimer = setInterval(spawnZombie, spawnIntervalMs);
             for (let i = 0; i < 3; i++) spawnZombie();
+        } else if (levelComplete) {
+            // advance to next level or restart
+            if (currentLevel < 3) {
+                currentLevel++;
+                levelComplete = false;
+                bullets.length = 0;
+                zombies.length = 0;
+                spawnIntervalMs = LEVEL_REQUIREMENTS[currentLevel].spawnInterval;
+                clearInterval(spawnTimer);
+                spawnTimer = setInterval(spawnZombie, spawnIntervalMs);
+                for (let i = 0; i < 3; i++) spawnZombie();
+            } else {
+                // restart from level 1 after winning
+                currentLevel = 1;
+                zombiesKilled = 0;
+                levelComplete = false;
+                bullets.length = 0;
+                zombies.length = 0;
+                spawnIntervalMs = LEVEL_REQUIREMENTS[currentLevel].spawnInterval;
+                clearInterval(spawnTimer);
+                spawnTimer = setInterval(spawnZombie, spawnIntervalMs);
+                for (let i = 0; i < 3; i++) spawnZombie();
+            }
         } else {
             mouse.down = true;
             startFiring();
@@ -51,6 +134,7 @@
     function startFiring() { if (fireInterval || gameOver || paused) return; fireInterval = setInterval(createBullet, 100); }
     function stopFiring() { if (fireInterval) { clearInterval(fireInterval); fireInterval = null; } }
     function createBullet() {
+        playShootSound();
         const angle = player.angle;
         const bx = player.x + Math.cos(angle) * (player.radius + 8);
         const by = player.y + Math.sin(angle) * (player.radius + 8);
@@ -59,23 +143,22 @@
 
     // Zombies
     const zombies = [];
-    let spawnIntervalMs = 1200;
+    let spawnIntervalMs = LEVEL_REQUIREMENTS[currentLevel].spawnInterval;
     let spawnTimer = setInterval(spawnZombie, spawnIntervalMs);
     function spawnZombie() {
-        if (gameOver || paused) return;
+        if (gameOver || paused || levelComplete) return;
         const edge = Math.floor(Math.random() * 4);
         let x = 0, y = 0;
         if (edge === 0) { x = Math.random() * W; y = -40; }
         if (edge === 1) { x = Math.random() * W; y = H + 40; }
         if (edge === 2) { x = -40; y = Math.random() * H; }
         if (edge === 3) { x = W + 40; y = Math.random() * H; }
-        const speed = 0.8 + Math.random() * 0.9;
+        const baseSpeed = LEVEL_REQUIREMENTS[currentLevel].zombieSpeed;
+        const speed = baseSpeed + Math.random() * 0.4;
         const angle = Math.atan2(player.y - y, player.x - x);
         const vx = Math.cos(angle) * speed;
         const vy = Math.sin(angle) * speed;
         zombies.push({ x, y, vx, vy, r: 35 });
-        // increase difficulty slowly
-        if (spawnIntervalMs > 400) { spawnIntervalMs = Math.max(400, spawnIntervalMs - 10); clearInterval(spawnTimer); spawnTimer = setInterval(spawnZombie, spawnIntervalMs); }
     }
 
     // Pause/Resume
@@ -92,11 +175,25 @@
         if (e.key === 'p' || e.key === 'P') {
             togglePause();
         }
+        if (e.key in keys) keys[e.key] = true;
+    });
+    window.addEventListener('keyup', e => {
+        if (e.key in keys) keys[e.key] = false;
     });
 
     // Update & draw loop
     function update() {
         if (paused) return;
+
+        // move player with WASD or arrow keys
+        if (keys.w || keys.ArrowUp) player.y -= PLAYER_SPEED;
+        if (keys.s || keys.ArrowDown) player.y += PLAYER_SPEED;
+        if (keys.a || keys.ArrowLeft) player.x -= PLAYER_SPEED;
+        if (keys.d || keys.ArrowRight) player.x += PLAYER_SPEED;
+
+        // keep player within bounds
+        player.x = Math.max(player.radius, Math.min(W - player.radius, player.x));
+        player.y = Math.max(player.radius, Math.min(H - player.radius, player.y));
 
         // rotate player to mouse
         player.angle = Math.atan2(mouse.y - player.y, mouse.x - player.x);
@@ -123,6 +220,14 @@
                 if (dx * dx + dy * dy < (b.r + z.r) * (b.r + z.r)) {
                     bullets.splice(bi, 1);
                     zombies.splice(zi, 1);
+                    playHitSound();
+                    zombiesKilled++;
+
+                    // Check level completion
+                    if (zombiesKilled >= LEVEL_REQUIREMENTS[currentLevel].kills) {
+                        levelComplete = true;
+                        clearInterval(spawnTimer);
+                    }
                     break;
                 }
             }
@@ -134,24 +239,32 @@
                     gameOver = true;
                     stopFiring();
                     clearInterval(spawnTimer);
+                    playGameOverSound();
                 }
             }
         }
     }
 
     function draw() {
-        // Fill background
-        ctx.fillStyle = '#3a5f5a';
-        ctx.fillRect(0, 0, W, H);
+        // Draw grass background (PvZ style)
+        const grassLight = '#7ec850';
+        const grassDark = '#6fb03f';
+        const tileSize = 80;
 
-        // Draw a grid for visibility
-        ctx.strokeStyle = '#4a6f6a';
-        ctx.lineWidth = 1;
-        for (let i = 0; i < W; i += 50) {
-            ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, H); ctx.stroke();
-        }
-        for (let j = 0; j < H; j += 50) {
-            ctx.beginPath(); ctx.moveTo(0, j); ctx.lineTo(W, j); ctx.stroke();
+        for (let y = 0; y < H; y += tileSize) {
+            for (let x = 0; x < W; x += tileSize) {
+                const isLight = ((x / tileSize) + (y / tileSize)) % 2 === 0;
+                ctx.fillStyle = isLight ? grassLight : grassDark;
+                ctx.fillRect(x, y, tileSize, tileSize);
+
+                // Add grass texture
+                ctx.fillStyle = isLight ? grassDark : grassLight;
+                for (let i = 0; i < 8; i++) {
+                    const gx = x + Math.random() * tileSize;
+                    const gy = y + Math.random() * tileSize;
+                    ctx.fillRect(gx, gy, 2, 6);
+                }
+            }
         }
 
         // draw player
@@ -209,6 +322,39 @@
             ctx.lineWidth = 2;
             ctx.beginPath(); ctx.arc(z.x, z.y, z.r, 0, Math.PI * 2); ctx.stroke();
         });
+
+        // UI: Level and kill count
+        ctx.fillStyle = '#fff';
+        ctx.font = 'bold 24px Arial';
+        ctx.textAlign = 'left';
+        ctx.fillText(`Level ${currentLevel}`, 20, 50);
+        ctx.fillText(`Kills: ${zombiesKilled}/${LEVEL_REQUIREMENTS[currentLevel].kills}`, 20, 80);
+
+        // level complete overlay
+        if (levelComplete) {
+            ctx.fillStyle = 'rgba(0,0,0,0.7)';
+            ctx.fillRect(0, 0, W, H);
+            ctx.fillStyle = '#00ff44';
+            ctx.font = 'bold 60px Arial';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+
+            if (currentLevel < 3) {
+                ctx.fillText(`LEVEL ${currentLevel} COMPLETE!`, W / 2, H / 2 - 40);
+                ctx.fillStyle = '#fff';
+                ctx.font = '28px Arial';
+                ctx.fillText(`Zombies Killed: ${zombiesKilled}`, W / 2, H / 2 + 10);
+                ctx.font = '24px Arial';
+                ctx.fillText('Click to continue to next level', W / 2, H / 2 + 60);
+            } else {
+                ctx.fillText('YOU WIN!', W / 2, H / 2 - 40);
+                ctx.fillStyle = '#fff';
+                ctx.font = '32px Arial';
+                ctx.fillText('All levels completed!', W / 2, H / 2 + 10);
+                ctx.font = '24px Arial';
+                ctx.fillText('Click to restart from Level 1', W / 2, H / 2 + 60);
+            }
+        }
 
         // pause overlay
         if (paused) {

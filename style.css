@@ -21,7 +21,7 @@ body {
 
 #ui {
     position: fixed;
-    left: 8px;
+    right: 8px;
     top: 8px;
     background: rgba(0, 0, 0, 0.45);
     padding: 8px;
